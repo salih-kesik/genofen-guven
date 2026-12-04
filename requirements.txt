@@ -1,0 +1,6 @@
+streamlit
+pandas
+py3Dmol
+biopython
+scikit-learn
+matplotlib
