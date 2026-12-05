@@ -202,33 +202,21 @@ with sekmeler[0]:
     )
     c1, c2, c3 = st.columns(3)
     c1.info(
-        "**1. Nedensellik Ayrımı**
-
-"
-        "• Genetik değişim $\neq$ Protein işlev kaybı
-"
-        "• Protein işlev değişimi $\neq$ Organizma fenotipi
-"
+        "**1. Nedensellik Ayrımı**\n\n"
+        "• Genetik değişim $\\neq$ Protein işlev kaybı\n"
+        "• Protein işlev değişimi $\\neq$ Organizma fenotipi\n"
         "Her biyolojik katman bağımsız kanıt gerektirir."
     )
     c2.info(
-        "**2. Sekiz Kanıt Kapısı (G1–G8)**
-
-"
-        "• Veri kalitesi ile biyolojik tahmin ayrılır.
-"
-        "• Bağlantı hataları biyolojik geçersizlik sayılmaz.
-"
+        "**2. Sekiz Kanıt Kapısı (G1–G8)**\n\n"
+        "• Veri kalitesi ile biyolojik tahmin ayrılır.\n"
+        "• Bağlantı hataları biyolojik geçersizlik sayılmaz.\n"
         "• Eksik veri sıfır veya tahminle doldurulmaz."
     )
     c3.info(
-        "**3. Bağımsız Validasyon İlkesi**
-
-"
-        "• Protein grubu bazlı %60 Eğitim / %20 Validasyon / %20 Test.
-"
-        "• Karar eşiği yalnızca validasyon setinden belirlenir.
-"
+        "**3. Bağımsız Validasyon İlkesi**\n\n"
+        "• Protein grubu bazlı %60 Eğitim / %20 Validasyon / %20 Test.\n"
+        "• Karar eşiği yalnızca validasyon setinden belirlenir.\n"
         "• Sentetik veriler gerçek deneylerden kesin ayrılır."
     )
 
@@ -424,14 +412,16 @@ with sekmeler[4]:
 with sekmeler[5]:
     st.subheader("Çoklu Dizi Hizalaması (MSA) ve Evrimsel Korunmuşluk Analizi")
     st.write("MSA derinliği kullanıcı beyanıyla girilmez; yalnızca gerçek FASTA hizalamasından **Neff**, **Shannon entropisi** ve **korunmuşluk skoru** hesaplanır.")
-    ornek_msa = ">Homo_sapiens_HBB
-MVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKYH
->Pan_troglodytes_HBB
-MVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKYH
->Mus_musculus_HBB
-MVHLTDAEKAAVSCLWGKVNSDEVGGEALGRLLVVYPWTQRYFDSFGDLSSASAIMGNPKVKAHGKKVINAFNDGLKHLDNLKGTFAHLSELHCDKLHVDPENFRLLGNMIVIVLGHHLGKDFTPAAQAAFQKVVAGVATALAHKYH
->Gallus_gallus_HBB
-MVHWTAEEKQLITGLWGKVNVAECGAEALARLLIVYPWTQRFFASFGNLSSPTAILGNPMVRAHGKKVLTSFGDAVKNLDNIKNTFSQLSELHCDKLHVDPENFRLLGDILIIVLAAHFSKDFTPECQAAWQKLVRVVAHALARKYH"
+    ornek_msa = (
+        ">Homo_sapiens_HBB\n"
+        "MVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKYH\n"
+        ">Pan_troglodytes_HBB\n"
+        "MVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKYH\n"
+        ">Mus_musculus_HBB\n"
+        "MVHLTDAEKAAVSCLWGKVNSDEVGGEALGRLLVVYPWTQRYFDSFGDLSSASAIMGNPKVKAHGKKVINAFNDGLKHLDNLKGTFAHLSELHCDKLHVDPENFRLLGNMIVIVLGHHLGKDFTPAAQAAFQKVVAGVATALAHKYH\n"
+        ">Gallus_gallus_HBB\n"
+        "MVHWTAEEKQLITGLWGKVNVAECGAEALARLLIVYPWTQRFFASFGNLSSPTAILGNPMVRAHGKKVLTSFGDAVKNLDNIKNTFSQLSELHCDKLHVDPENFRLLGDILIIVLAAHFSKDFTPECQAAWQKLVRVVAHALARKYH"
+    )
     msa_metin = st.text_area("Hizalanmış Homolog Diziler (FASTA Formatı):", value=ornek_msa, height=150)
     msa_poz = st.number_input("İncelenecek Hizalama Pozisyonu (1-indeksli):", min_value=1, max_value=5000, value=7)
     if st.button("📊 MSA Korunmuşluk ve Neff Hesapla"):
