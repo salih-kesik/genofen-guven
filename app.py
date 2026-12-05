@@ -312,7 +312,7 @@ def bilimsel_kalibrasyon_hesapla(df):
         fpr, tpr, esikler = roc_curve(y, olasiliklar)
         en_iyi_idx = np.argmax(tpr - fpr)
         optimal_esik = float(np.clip(esikler[en_iyi_idx], 0.35, 0.85))
-        katsayilar = dict(zip(["YZ Skoru", "İki Kapı", "MSA Derinliği", "Biyokimya Uyumu"], model.coef_[0].round(3)))
+        katsayilar = dict(zip(["YZ Skoru", "İki Kapı", "MSA Derinliği", "Biyokimya Uyumu"], [round(float(x), 3) for x in model.coef_[0]]))
     else:
         olasiliklar = np.where(X["kapi"] == 0, 0.0, X["yz"] * (0.4 + 0.6 * X["msa_norm"]))
         optimal_esik = 0.70
