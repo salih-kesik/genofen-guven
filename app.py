@@ -402,18 +402,22 @@ with st.sidebar:
         st.info("💻 Yerel Oturum Modu (Bulut anahtarı bekleniyor)")
 
     st.divider()
-    st.header("📂 Toplu Referans Veri Yükle (CSV)")
-    yuklenen_dosya = st.file_uploader("Hazırladığınız referans CSV dosyasını seçin", type=["csv"])
+    st.header("📂 Toplu Referans Veri Yükle (Excel / CSV)")
+    yuklenen_dosya = st.file_uploader("Hazırladığınız Excel (.xlsx) veya CSV dosyasını seçin", type=["csv", "xlsx"])
     if yuklenen_dosya is not None:
         try:
-            yeni_df = pd.read_csv(yuklenen_dosya)
+            if yuklenen_dosya.name.endswith(".xlsx"):
+                yeni_df = pd.read_excel(yuklenen_dosya, sheet_name="Mutasyon_Verileri")
+            else:
+                yeni_df = pd.read_csv(yuklenen_dosya)
+            yeni_df = yeni_df.dropna(subset=["Aday ID"])
             st.session_state.aday_listesi = yeni_df
             if supabase is not None:
                 for _, row in yeni_df.iterrows():
                     buluta_kayit_ekle(row.to_dict())
             st.success(f"{len(yeni_df)} kayıt yüklendi ve buluta aktarıldı!")
         except Exception as e:
-            st.error(f"CSV okuma hatası: {e}")
+            st.error(f"Dosya okuma hatası: {e}")
 
     st.divider()
     st.header("➕ Tekli Aday Mutasyon Ekle")
