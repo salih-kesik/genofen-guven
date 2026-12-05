@@ -1,13 +1,17 @@
+import io
 import json
 import os
 import urllib.request
+from datetime import datetime
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import pdfplumber
 import py3Dmol
 import streamlit as st
 import streamlit.components.v1 as components
 from Bio import Entrez
+from fpdf import FPDF
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     confusion_matrix,
@@ -25,6 +29,7 @@ KATALOG_DOSYASI = "genofen_v2026_katalog.csv"
 
 st.set_page_config(page_title="GENOFEN-GÜVEN Simülasyonu", layout="wide")
 
+
 # --- SUPABASE BULUT VERİTABANI BAĞLANTISI ---
 @st.cache_resource
 def supabase_baglan():
@@ -34,6 +39,7 @@ def supabase_baglan():
         return create_client(url, key)
     except Exception:
         return None
+
 
 supabase = supabase_baglan()
 
@@ -69,7 +75,7 @@ AMINO_ASITLER = {
 
 
 def amino_asit_analiz(degisim_kodu):
-    kod = degisim_kodu.strip().upper()
+    kod = str(degisim_kodu).strip().upper()
     if len(kod) < 3 or kod[0] not in AMINO_ASITLER or kod[-1] not in AMINO_ASITLER:
         return "Geçersiz mutasyon kodu", "Bilinmiyor", 0.5
     eski_aa = AMINO_ASITLER[kod[0]]
@@ -85,6 +91,125 @@ def amino_asit_analiz(degisim_kodu):
 
     ozet = f"**{eski_aa[0]} ({kod[0]}) ➔ {yeni_aa[0]} ({kod[-1]})** | Yük: {eski_aa[2]} ➔ {yeni_aa[2]} | Kütle Farkı: {boyut_farki} Da"
     return ozet, risk, skor
+
+
+# --- TÜRKÇE KARAKTER DÖNÜŞÜMÜ (STANDART PDF FONT UYUMU İÇİN) ---
+def tr_temizle(metin):
+    harita = str.maketrans("çğıöşüÇĞİÖŞÜ➔⚠️🟡🟢🔴🟠", "cgiosuCGIOSU->     ")
+    return str(metin).translate(harita).encode("latin-1", "ignore").decode("latin-1").strip()
+
+
+# --- BİLİMSEL PDF RAPORU OLUŞTURMA ---
+def bilimsel_pdf_olustur(df_rapor, optimal_esik, katsayilar, metrikler_df, mcnemar_notu):
+    pdf = FPDF(orientation="L", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=True, margin=12)
+    pdf.add_page()
+
+    # Başlık Bandı
+    pdf.set_fill_color(15, 23, 42)
+    pdf.rect(0, 0, 297, 24, "F")
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 15)
+    pdf.set_xy(10, 6)
+    pdf.cell(0, 6, tr_temizle("GENOFEN-GUVEN: Mutasyon Tahmin Guvenilirlik & Kalibrasyon Raporu"), ln=True)
+    pdf.set_font("Helvetica", "", 9)
+    pdf.set_x(10)
+    tarih_str = datetime.now().strftime("%d.%m.%Y %H:%M")
+    pdf.cell(0, 5, tr_temizle(f"TUBITAK 2204-A Arastirma Platformu | Rapor Tarihi: {tarih_str} | Toplam Kayit: {len(df_rapor)}"), ln=True)
+
+    pdf.ln(8)
+    pdf.set_text_color(15, 23, 42)
+
+    # Bölüm 1: Kalibrasyon ve İstatistik Özeti
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.cell(0, 7, tr_temizle("1. Lojistik Regresyon Kalibrasyonu & Istatistiksel Karsilastirma"), ln=True)
+    pdf.set_font("Helvetica", "", 9)
+    pdf.cell(0, 5, tr_temizle(f"ROC Youden Optimal Esik Degeri: {optimal_esik} | Ogrenilen Model Agirliklari: {katsayilar}"), ln=True)
+    if mcnemar_notu:
+        pdf.cell(0, 5, tr_temizle(mcnemar_notu), ln=True)
+    pdf.ln(2)
+
+    # Metrik Tablosu
+    m_cols = ["Yontem", "TP", "FP (Hatali Onay)", "TN", "FN", "Precision", "Recall", "F1-Skoru"]
+    m_widths = [75, 20, 35, 20, 20, 28, 28, 28]
+    pdf.set_fill_color(226, 232, 240)
+    pdf.set_font("Helvetica", "B", 9)
+    for col, w in zip(m_cols, m_widths):
+        pdf.cell(w, 7, tr_temizle(col), border=1, align="C", fill=True)
+    pdf.ln()
+
+    pdf.set_font("Helvetica", "", 9)
+    for _, r in metrikler_df.iterrows():
+        vals = [r["Yöntem"], r["TP"], r["FP (Hatalı Onay)"], r["TN"], r["FN"], r["Precision"], r["Recall"], r["F1-Skoru"]]
+        for val, w in zip(vals, m_widths):
+            pdf.cell(w, 6, tr_temizle(val), border=1, align="C")
+        pdf.ln()
+
+    pdf.ln(6)
+
+    # Bölüm 2: Aday Mutasyon Değerlendirme Tablosu
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.cell(0, 7, tr_temizle("2. Aday Mutasyon Guvenilirlik ve Kanit Kapisi Sonuclari"), ln=True)
+
+    t_cols = ["Aday ID", "Canli (TaxId)", "PDB", "Degisim", "YZ Skor", "GENOFEN Skor", "Haric", "Degerlendirme Sonucu"]
+    t_widths = [28, 56, 16, 22, 20, 28, 24, 83]
+    pdf.set_fill_color(15, 23, 42)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 8)
+    for col, w in zip(t_cols, t_widths):
+        pdf.cell(w, 7, tr_temizle(col), border=1, align="C", fill=True)
+    pdf.ln()
+
+    pdf.set_text_color(15, 23, 42)
+    pdf.set_font("Helvetica", "", 8)
+    for idx, r in df_rapor.iterrows():
+        fill = idx % 2 == 1
+        pdf.set_fill_color(248, 250, 252)
+        satir_vals = [
+            str(r["Aday ID"])[:14],
+            str(r["Canlı (TaxId)"])[:30],
+            str(r["PDB Kodu"])[:6],
+            str(r["Değişim"])[:10],
+            str(r["YZ Tahmin Skoru"]),
+            str(r["GENOFEN-GÜVEN Skoru"]),
+            str(r["Hariç Tutma"])[:12],
+            str(r["Değerlendirme Sonucu"])[:44],
+        ]
+        for val, w in zip(satir_vals, t_widths):
+            pdf.cell(w, 6, tr_temizle(val), border=1, align="C", fill=fill)
+        pdf.ln()
+
+    return bytes(pdf.output())
+
+
+# --- PDF DOSYASINDAN TABLO OKUMA ---
+def pdf_tablo_oku(yuklenen_pdf):
+    tum_satirlar = []
+    basliklar = None
+    with pdfplumber.open(yuklenen_pdf) as pdf:
+        for sayfa in pdf.pages:
+            tablolar = sayfa.extract_tables()
+            for tablo in tablolar:
+                for satir in tablo:
+                    temiz = [h.replace("\n", " ").strip() if h else "" for h in satir]
+                    if not any(temiz):
+                        continue
+                    if basliklar is None and ("Aday ID" in temiz or "Değişim" in temiz):
+                        basliklar = temiz
+                    elif basliklar is not None and len(temiz) == len(basliklar) and temiz[0] != basliklar[0]:
+                        tum_satirlar.append(temiz)
+    if basliklar and tum_satirlar:
+        df_pdf = pd.DataFrame(tum_satirlar, columns=basliklar)
+        for bool_col in ["Kapı 1 (TaxId)", "Kapı 2 (Accession)"]:
+            if bool_col in df_pdf.columns:
+                df_pdf[bool_col] = df_pdf[bool_col].astype(str).str.upper().isin(["TRUE", "1", "EVET", "GECTI"])
+        for num_col in ["Pozisyon", "MSA Derinliği", "Gerçek Deney Sonucu"]:
+            if num_col in df_pdf.columns:
+                df_pdf[num_col] = pd.to_numeric(df_pdf[num_col], errors="coerce").fillna(0).astype(int)
+        if "YZ Tahmin Skoru" in df_pdf.columns:
+            df_pdf["YZ Tahmin Skoru"] = pd.to_numeric(df_pdf["YZ Tahmin Skoru"], errors="coerce").fillna(0.5)
+        return df_pdf
+    return None
 
 
 # --- KATMAN 1: YEREL GENOFEN V20.26 KATALOĞU ---
@@ -402,20 +527,26 @@ with st.sidebar:
         st.info("💻 Yerel Oturum Modu (Bulut anahtarı bekleniyor)")
 
     st.divider()
-    st.header("📂 Toplu Referans Veri Yükle (Excel / CSV)")
-    yuklenen_dosya = st.file_uploader("Hazırladığınız Excel (.xlsx) veya CSV dosyasını seçin", type=["csv", "xlsx"])
+    st.header("📂 Toplu Veri Yükle (Excel / CSV / PDF)")
+    yuklenen_dosya = st.file_uploader("Excel (.xlsx), CSV veya tablo içeren PDF seçin", type=["csv", "xlsx", "pdf"])
     if yuklenen_dosya is not None:
         try:
             if yuklenen_dosya.name.endswith(".xlsx"):
                 yeni_df = pd.read_excel(yuklenen_dosya, sheet_name="Mutasyon_Verileri")
+            elif yuklenen_dosya.name.endswith(".pdf"):
+                yeni_df = pdf_tablo_oku(yuklenen_dosya)
+                if yeni_df is None:
+                    st.error("PDF içinde uygun sütun yapısına sahip tablo bulunamadı.")
             else:
                 yeni_df = pd.read_csv(yuklenen_dosya)
-            yeni_df = yeni_df.dropna(subset=["Aday ID"])
-            st.session_state.aday_listesi = yeni_df
-            if supabase is not None:
-                for _, row in yeni_df.iterrows():
-                    buluta_kayit_ekle(row.to_dict())
-            st.success(f"{len(yeni_df)} kayıt yüklendi ve buluta aktarıldı!")
+
+            if yeni_df is not None:
+                yeni_df = yeni_df.dropna(subset=["Aday ID"])
+                st.session_state.aday_listesi = yeni_df
+                if supabase is not None:
+                    for _, row in yeni_df.iterrows():
+                        buluta_kayit_ekle(row.to_dict())
+                st.success(f"{len(yeni_df)} kayıt yüklendi ve buluta aktarıldı!")
         except Exception as e:
             st.error(f"Dosya okuma hatası: {e}")
 
@@ -468,6 +599,35 @@ df["GENOFEN-GÜVEN Skoru"] = skorlar
 df["Değerlendirme Sonucu"] = etiketler
 df["Biyokimyasal Etki"] = [amino_asit_analiz(d)[1] for d in df["Değişim"]]
 
+y_gercek = df["Gerçek Deney Sonucu"]
+y_tahmin_standart = (df["YZ Tahmin Skoru"] >= 0.75).astype(int)
+y_tahmin_genofen = (df["GENOFEN-GÜVEN Skoru"] >= optimal_esik).astype(int)
+
+metrikler = []
+for ad, tahmin in [("Standart YZ (Filtresiz)", y_tahmin_standart), ("GENOFEN-GÜVEN (Kalibre Edilmiş)", y_tahmin_genofen)]:
+    tn, fp, fn, tp = confusion_matrix(y_gercek, tahmin, labels=[0, 1]).ravel()
+    prec = precision_score(y_gercek, tahmin, zero_division=0)
+    rec = recall_score(y_gercek, tahmin, zero_division=0)
+    f1 = f1_score(y_gercek, tahmin, zero_division=0)
+    metrikler.append({
+        "Yöntem": ad,
+        "TP": tp,
+        "FP (Hatalı Onay)": fp,
+        "TN": tn,
+        "FN": fn,
+        "Precision": round(prec, 3),
+        "Recall": round(rec, 3),
+        "F1-Skoru": round(f1, 3),
+    })
+metrikler_df = pd.DataFrame(metrikler)
+
+b = int(np.sum((y_tahmin_standart == y_gercek) & (y_tahmin_genofen != y_gercek)))
+c = int(np.sum((y_tahmin_standart != y_gercek) & (y_tahmin_genofen == y_gercek)))
+mcnemar_notu = ""
+if (b + c) > 0:
+    ki_kare = ((abs(b - c) - 1) ** 2) / (b + c)
+    mcnemar_notu = f"McNemar Testi Ki-Kare: {ki_kare:.3f} (Duzeltilen hata sayisi: {c}, Yeni hata: {b})"
+
 tab1, tab2 = st.tabs(["🔬 1. Aday Analizi & 3D Yapısal Konum", "📊 2. ROC Eğrisi, McNemar Testi & İstatistik"])
 
 with tab1:
@@ -478,8 +638,13 @@ with tab1:
             df[["Aday ID", "Canlı (TaxId)", "Değişim", "Biyokimyasal Etki", "YZ Tahmin Skoru", "GENOFEN-GÜVEN Skoru", "Değerlendirme Sonucu"]],
             use_container_width=True,
         )
-        csv = df.to_csv(index=False).encode("utf-8")
-        st.download_button("📥 Veri Setini CSV Olarak İndir", data=csv, file_name="genofen_guven_referans.csv", mime="text/csv")
+        btn_col1, btn_col2 = st.columns(2)
+        with btn_col1:
+            csv = df.to_csv(index=False).encode("utf-8")
+            st.download_button("📥 Veri Setini CSV İndir", data=csv, file_name="genofen_guven_referans.csv", mime="text/csv", use_container_width=True)
+        with btn_col2:
+            pdf_bytes = bilimsel_pdf_olustur(df, optimal_esik, katsayilar, metrikler_df, mcnemar_notu)
+            st.download_button("📄 Bilimsel Raporu PDF İndir", data=pdf_bytes, file_name="GENOFEN_GUVEN_Analiz_Raporu.pdf", mime="application/pdf", use_container_width=True)
 
     with col2:
         st.subheader("🔬 3D Protein Yapısı ve Gömülülük Analizi")
@@ -487,7 +652,7 @@ with tab1:
         secilen_satir = df[df["Aday ID"] == secilen_id].iloc[0]
         aa_ozet, aa_risk, _ = amino_asit_analiz(secilen_satir["Değişim"])
 
-        pdb_id = secilen_satir["PDB Kodu"].strip().upper()
+        pdb_id = str(secilen_satir["PDB Kodu"]).strip().upper()
         poz_no = int(secilen_satir["Pozisyon"])
         try:
             pdb_veri, konum_bilgisi, _ = pdb_cek_ve_analiz_et(pdb_id, poz_no)
@@ -516,31 +681,8 @@ with tab2:
     st.subheader("📈 Bilimsel Kalibrasyon ve İstatistiksel Karşılaştırma")
     st.caption(f"Lojistik Regresyon Öğrenilen Ağırlıklar: {katsayilar} | ROC Youden Optimal Eşik Değeri: {optimal_esik}")
 
-    y_gercek = df["Gerçek Deney Sonucu"]
-    y_tahmin_standart = (df["YZ Tahmin Skoru"] >= 0.75).astype(int)
-    y_tahmin_genofen = (df["GENOFEN-GÜVEN Skoru"] >= optimal_esik).astype(int)
+    st.dataframe(metrikler_df, use_container_width=True)
 
-    metrikler = []
-    for ad, tahmin in [("Standart YZ (Filtresiz)", y_tahmin_standart), ("GENOFEN-GÜVEN (Kalibre Edilmiş)", y_tahmin_genofen)]:
-        tn, fp, fn, tp = confusion_matrix(y_gercek, tahmin, labels=[0, 1]).ravel()
-        prec = precision_score(y_gercek, tahmin, zero_division=0)
-        rec = recall_score(y_gercek, tahmin, zero_division=0)
-        f1 = f1_score(y_gercek, tahmin, zero_division=0)
-        metrikler.append({
-            "Yöntem": ad,
-            "TP": tp,
-            "FP (Hatalı Onay)": fp,
-            "TN": tn,
-            "FN": fn,
-            "Precision": round(prec, 3),
-            "Recall": round(rec, 3),
-            "F1-Skoru": round(f1, 3),
-        })
-
-    st.dataframe(pd.DataFrame(metrikler), use_container_width=True)
-
-    b = int(np.sum((y_tahmin_standart == y_gercek) & (y_tahmin_genofen != y_gercek)))
-    c = int(np.sum((y_tahmin_standart != y_gercek) & (y_tahmin_genofen == y_gercek)))
     if (b + c) > 0:
         ki_kare = ((abs(b - c) - 1) ** 2) / (b + c)
         st.success(rf"**McNemar Testi İstatistiği ($\chi^2$):** {ki_kare:.3f} (GENOFEN-GÜVEN ile düzeltilen hata sayısı: **{c}**, yeni hata: **{b}**)")
