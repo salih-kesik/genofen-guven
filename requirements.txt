@@ -7,3 +7,5 @@ py3Dmol
 scikit-learn
 supabase
 openpyxl
+fpdf2
+pdfplumber
