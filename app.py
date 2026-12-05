@@ -17,6 +17,7 @@ from sklearn.metrics import (
     roc_auc_score,
     roc_curve,
 )
+from supabase import create_client
 
 Entrez.email = "genofen.arastirma@ornek.edu.tr"
 CACHE_DOSYASI = "ncbi_cache.json"
@@ -24,10 +25,22 @@ KATALOG_DOSYASI = "genofen_v2026_katalog.csv"
 
 st.set_page_config(page_title="GENOFEN-GÜVEN Simülasyonu", layout="wide")
 
+# --- SUPABASE BULUT VERİTABANI BAĞLANTISI ---
+@st.cache_resource
+def supabase_baglan():
+    try:
+        url = st.secrets["SUPABASE_URL"]
+        key = st.secrets["SUPABASE_KEY"]
+        return create_client(url, key)
+    except Exception:
+        return None
+
+supabase = supabase_baglan()
+
 st.title("🧬 GENOFEN-GÜVEN: Mutasyon Tahmin Güvenilirlik & 3D Analiz Platformu")
 st.write(
     "GENOFEN V20.26 yerel takson/genom kataloğu, canlı NCBI kanıt kapıları, "
-    "3D yapısal gömülülük analizi ve veriye dayalı kalibrasyon ile çalışan hibrit doğrulama platformu."
+    "3D yapısal gömülülük analizi ve bulut veritabanı senkronizasyonu ile çalışan araştırma platformu."
 )
 
 # --- 20 STANDART AMİNO ASİT BİYOKİMYA SÖZLÜĞÜ ---
@@ -77,7 +90,6 @@ def amino_asit_analiz(degisim_kodu):
 # --- KATMAN 1: YEREL GENOFEN V20.26 KATALOĞU ---
 def yerel_katalog_yukle():
     if not os.path.exists(KATALOG_DOSYASI):
-        # İlk çalıştırmada GENOFEN V20.26 çekirdek referans kataloğunu oluşturur
         varsayilan_katalog = pd.DataFrame([
             {"tax_id": "562", "scientific_name": "Escherichia coli", "rank": "species", "tax_status": "active", "accession": "GCF_000005845.2", "excl_flag": "YOK"},
             {"tax_id": "1423", "scientific_name": "Bacillus subtilis", "rank": "species", "tax_status": "active", "accession": "GCF_000009045.1", "excl_flag": "YOK"},
@@ -90,7 +102,6 @@ def yerel_katalog_yukle():
     return pd.read_csv(KATALOG_DOSYASI, dtype=str)
 
 
-# --- KATMAN 2: YEREL ÖNBELLEK (CACHE) YÖNETİMİ ---
 def cache_yukle():
     if os.path.exists(CACHE_DOSYASI):
         try:
@@ -106,13 +117,11 @@ def cache_kaydet(veri):
         json.dump(veri, f, ensure_ascii=False, indent=2)
 
 
-# --- 3 KATMANLI HİBRİT DOĞRULAMA (GENOFEN V20.26 KATALOG + CACHE + CANLI NCBI) ---
 def hibrit_ncbi_sorgula(tax_id, accession):
     girilen_tax = str(tax_id).strip()
     girilen_acc = str(accession).strip()
     anahtar = f"{girilen_tax}|{girilen_acc}"
 
-    # 1. KATMAN: GENOFEN V20.26 Yerel Kataloğu Kontrolü
     katalog_df = yerel_katalog_yukle()
     eslesen = katalog_df[(katalog_df["tax_id"] == girilen_tax) & (katalog_df["accession"] == girilen_acc)]
     if not eslesen.empty:
@@ -122,19 +131,17 @@ def hibrit_ncbi_sorgula(tax_id, accession):
         k2 = k1 and (haric == "YOK")
         canli_tam = f"{satir['scientific_name']} ({girilen_tax})"
         mesajlar = [
-            f"🏛️ Katman 1 (GENOFEN V20.26 Yerel Katalog) Eşleşmesi Bulundu!",
+            "🏛️ Katman 1 (GENOFEN V20.26 Yerel Katalog) Eşleşmesi Bulundu!",
             f"• Takson Durumu: {satir['tax_status'].upper()} | Rank: {satir['rank']} | Hariç Tutma: {haric}",
         ]
         return k1, k2, canli_tam, haric, mesajlar
 
-    # 2. KATMAN: Yerel Önbellek (Cache) Kontrolü
     cache = cache_yukle()
     if anahtar in cache:
         kayit = cache[anahtar]
         mesajlar = [f"⚡ Katman 2 (Yerel Önbellek / Cache) Hızlı Yüklendi: {anahtar}"] + kayit["mesajlar"]
         return kayit["k1"], kayit["k2"], kayit["canli_tam"], kayit["haric"], mesajlar
 
-    # 3. KATMAN: Canlı NCBI Entrez API Sorgusu
     kapi1_ok, kapi2_ok = False, False
     canli_adi, haric_durum = "Bilinmiyor", "YOK"
     mesajlar = ["🌐 Katman 3 (Canlı NCBI API) Sorgusu Çalıştırıldı:"]
@@ -204,7 +211,6 @@ def hibrit_ncbi_sorgula(tax_id, accession):
     return kapi1_ok, kapi2_ok, canli_tam, haric_durum, mesajlar
 
 
-# --- 3D YAPI ANALİZİ (İÇ ÇEKİRDEK vs. DIŞ YÜZEY GÖMÜLÜLÜK HESABI) ---
 @st.cache_data(show_spinner=False)
 def pdb_cek_ve_analiz_et(pdb_id, pozisyon):
     url = f"https://files.rcsb.org/download/{pdb_id}.pdb"
@@ -244,7 +250,6 @@ def pdb_cek_ve_analiz_et(pdb_id, pozisyon):
     return pdb_veri, konum_etiket, yapisal_skor
 
 
-# --- 30 KAYITLIK DENEYSEL BAŞLANGIÇ VERİ SETİ ---
 def ornek_veri_olustur():
     np.random.seed(42)
     kayitlar = [
@@ -288,11 +293,63 @@ def ornek_veri_olustur():
     return pd.DataFrame(kayitlar, columns=cols)
 
 
+# --- BULUT VERİTABANI OKUMA & YAZMA FONKSİYONLARI ---
+def buluttan_veri_cek():
+    if supabase is not None:
+        try:
+            yanit = supabase.table("mutasyon_kayitlari").select("*").order("id").execute()
+            if yanit.data and len(yanit.data) > 0:
+                df_bulut = pd.DataFrame(yanit.data)
+                return df_bulut.rename(columns={
+                    "aday_id": "Aday ID",
+                    "canli_taxid": "Canlı (TaxId)",
+                    "accession": "Accession",
+                    "pdb_kodu": "PDB Kodu",
+                    "pozisyon": "Pozisyon",
+                    "degisim": "Değişim",
+                    "yz_tahmin_skoru": "YZ Tahmin Skoru",
+                    "kapi1_taxid": "Kapı 1 (TaxId)",
+                    "kapi2_accession": "Kapı 2 (Accession)",
+                    "haric_tutma": "Hariç Tutma",
+                    "msa_derinligi": "MSA Derinliği",
+                    "gercek_deney_sonucu": "Gerçek Deney Sonucu",
+                })[[
+                    "Aday ID", "Canlı (TaxId)", "Accession", "PDB Kodu", "Pozisyon", "Değişim",
+                    "YZ Tahmin Skoru", "Kapı 1 (TaxId)", "Kapı 2 (Accession)", "Hariç Tutma",
+                    "MSA Derinliği", "Gerçek Deney Sonucu",
+                ]]
+        except Exception:
+            pass
+    return ornek_veri_olustur()
+
+
+def buluta_kayit_ekle(satir_dict):
+    if supabase is not None:
+        try:
+            supabase.table("mutasyon_kayitlari").insert({
+                "aday_id": str(satir_dict["Aday ID"]),
+                "canli_taxid": str(satir_dict["Canlı (TaxId)"]),
+                "accession": str(satir_dict["Accession"]),
+                "pdb_kodu": str(satir_dict["PDB Kodu"]),
+                "pozisyon": int(satir_dict["Pozisyon"]),
+                "degisim": str(satir_dict["Değişim"]),
+                "yz_tahmin_skoru": float(satir_dict["YZ Tahmin Skoru"]),
+                "kapi1_taxid": bool(satir_dict["Kapı 1 (TaxId)"]),
+                "kapi2_accession": bool(satir_dict["Kapı 2 (Accession)"]),
+                "haric_tutma": str(satir_dict["Hariç Tutma"]),
+                "msa_derinligi": int(satir_dict["MSA Derinliği"]),
+                "gercek_deney_sonucu": int(satir_dict["Gerçek Deney Sonucu"]),
+            }).execute()
+            return True
+        except Exception as e:
+            st.warning(f"Bulut kayıt uyarısı: {e}")
+    return False
+
+
 if "aday_listesi" not in st.session_state:
-    st.session_state.aday_listesi = ornek_veri_olustur()
+    st.session_state.aday_listesi = buluttan_veri_cek()
 
 
-# --- VERİYE DAYALI LOJİSTİK REGRESYON & YOUDEN EŞİK OPTİMİZASYONU ---
 def bilimsel_kalibrasyon_hesapla(df):
     aa_skorlari = [amino_asit_analiz(d)[2] for d in df["Değişim"]]
     X = pd.DataFrame({
@@ -336,12 +393,25 @@ def bilimsel_kalibrasyon_hesapla(df):
 
 # --- SOL PANEL ---
 with st.sidebar:
+    if supabase is not None:
+        st.success("☁️ Bulut Veritabanı: BAĞLI (Kalıcı Kayıt Aktif)")
+        if st.button("🔄 Buluttan Son Verileri Yenile"):
+            st.session_state.aday_listesi = buluttan_veri_cek()
+            st.rerun()
+    else:
+        st.info("💻 Yerel Oturum Modu (Bulut anahtarı bekleniyor)")
+
+    st.divider()
     st.header("📂 Toplu Referans Veri Yükle (CSV)")
     yuklenen_dosya = st.file_uploader("Hazırladığınız referans CSV dosyasını seçin", type=["csv"])
     if yuklenen_dosya is not None:
         try:
-            st.session_state.aday_listesi = pd.read_csv(yuklenen_dosya)
-            st.success(f"{len(st.session_state.aday_listesi)} kayıt yüklendi!")
+            yeni_df = pd.read_csv(yuklenen_dosya)
+            st.session_state.aday_listesi = yeni_df
+            if supabase is not None:
+                for _, row in yeni_df.iterrows():
+                    buluta_kayit_ekle(row.to_dict())
+            st.success(f"{len(yeni_df)} kayıt yüklendi ve buluta aktarıldı!")
         except Exception as e:
             st.error(f"CSV okuma hatası: {e}")
 
@@ -357,12 +427,12 @@ with st.sidebar:
     msa = st.number_input("Evrimsel Kanıt Derinliği (MSA)", min_value=1, max_value=1000, value=150)
     gercek_durum = st.selectbox("Referans Deney Durumu", [1, 0], format_func=lambda x: "1 - İşlevsel" if x == 1 else "0 - Etkisiz")
 
-    if st.button("🏛️ Hibrit Doğrula ve Kaydet", type="primary"):
-        with st.spinner("GENOFEN V20.26 Kataloğu / Önbellek / NCBI sorgulanıyor..."):
+    if st.button("🏛️ Hibrit Doğrula ve Buluta Kaydet", type="primary"):
+        with st.spinner("GENOFEN V20.26 Kataloğu / NCBI sorgulanıyor..."):
             k1, k2, canli_tam, haric, loglar = hibrit_ncbi_sorgula(tax_id_input, accession_input)
             for m in loglar:
                 st.write(m)
-            yeni_kayit = pd.DataFrame([{
+            kayit_sozluk = {
                 "Aday ID": aday_id,
                 "Canlı (TaxId)": canli_tam,
                 "Accession": accession_input,
@@ -375,13 +445,16 @@ with st.sidebar:
                 "Hariç Tutma": haric,
                 "MSA Derinliği": msa,
                 "Gerçek Deney Sonucu": gercek_durum,
-            }])
+            }
+            yeni_kayit = pd.DataFrame([kayit_sozluk])
             st.session_state.aday_listesi = pd.concat([st.session_state.aday_listesi, yeni_kayit], ignore_index=True)
+            if buluta_kayit_ekle(kayit_sozluk):
+                st.success("☁️ Kayıt Supabase bulut veritabanına kalıcı olarak kaydedildi!")
 
     st.divider()
     katalog_sayisi = len(yerel_katalog_yukle())
     cache_sayisi = len(cache_yukle())
-    st.caption(f"🏛️ GENOFEN V20.26 Katalog Kaydı: **{katalog_sayisi}** | 💾 Cache: **{cache_sayisi}**")
+    st.caption(f"🏛️ GENOFEN V20.26 Katalog: **{katalog_sayisi}** | 💾 Cache: **{cache_sayisi}**")
 
 
 # --- HESAPLAMALAR ---
