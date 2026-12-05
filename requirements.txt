@@ -1,6 +1,8 @@
 streamlit
-pandas
-py3Dmol
 biopython
-scikit-learn
+pandas
+numpy
 matplotlib
+py3Dmol
+scikit-learn
+supabase
