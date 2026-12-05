@@ -6,3 +6,4 @@ matplotlib
 py3Dmol
 scikit-learn
 supabase
+openpyxl
